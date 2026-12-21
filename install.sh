@@ -12,6 +12,7 @@ LOG_DIR="$HOME/Library/Logs"
 LOG_PATH="$LOG_DIR/fantech-overcooked.log"
 UID_NUM="$(id -u)"
 
+USE_STEAM_INPUT=0
 DISABLE_NATIVE=0
 FORCE_BUILD=0
 SKIP_PATCH=0
@@ -23,8 +24,10 @@ usage() {
 Usage: ./install.sh [options]
 
 Options:
-  --disable-native-profiles  Disable Overcooked! 2 built-in macOS native profiles
-                             (prevents double input if mixing a Logitech pad with Steam Input)
+  --steam-input              Patch for Steam Input (Microsoft GamePad-1..4) instead of
+                             direct SHANWAN HID (not recommended on macOS due to Steam
+                             virtual GamePad-1/2 stuck D-pad & dropped stick bugs)
+  --disable-native-profiles  Disable native profiles (only with --steam-input)
   --dll <path>               Custom path to Overcooked! 2 Assembly-CSharp.dll
   --skip-patch               Only install/start the SHANWAN controller wake LaunchAgent
   --build                    Recompile from source instead of using dist/fantech-overcooked
@@ -35,6 +38,7 @@ EOF
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --steam-input) USE_STEAM_INPUT=1; shift ;;
     --disable-native-profiles) DISABLE_NATIVE=1; shift ;;
     --dll) CUSTOM_DLL="${2:?missing path after --dll}"; shift 2 ;;
     --skip-patch) SKIP_PATCH=1; shift ;;
@@ -106,8 +110,9 @@ sleep 1
 # 4. Patch Overcooked! 2 Assembly-CSharp.dll (if installed)
 if [[ $SKIP_PATCH -eq 0 ]]; then
   echo ""
-  echo "==> Patching Overcooked! 2 for Steam Input (GamePad-1..4)..."
+  echo "==> Patching Overcooked! 2 Assembly-CSharp.dll..."
   PATCH_ARGS=()
+  [[ $USE_STEAM_INPUT -eq 1 ]] && PATCH_ARGS+=(--steam-input)
   [[ $DISABLE_NATIVE -eq 1 ]] && PATCH_ARGS+=(--disable-native-profiles)
   [[ -n "$CUSTOM_DLL" ]] && PATCH_ARGS+=(--dll "$CUSTOM_DLL")
   if ! "$BIN_PATH" patch-overcooked "${PATCH_ARGS[@]}"; then
@@ -131,29 +136,28 @@ REQUIRED MANUAL STEPS (macOS & Steam)
 macOS and Steam do not allow scripts to change privacy permissions or
 Steam UI toggles automatically. Complete these steps once on this Mac:
 
-1. Enable macOS Input Monitoring for Overcooked! 2:
+1. Enable macOS Input Monitoring for Overcooked! 2 (REQUIRED):
    - Open: System Settings -> Privacy & Security -> Input Monitoring
    - Enable the toggle for "Overcooked2" (click '+' to add
      ~/Library/Application Support/Steam/steamapps/common/Overcooked! 2/Overcooked2.app
      if it is not listed yet).
-   - If Steam is listed there, enable it too (otherwise Steam's
-     Accessibility permission is sufficient).
+   - Restart Overcooked! 2 after toggling it on.
    - Quick command to open that settings pane:
        open "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"
 
-2. Enable Steam Input for Xbox controllers & Overcooked! 2:
-   - In Steam -> Settings -> Controller:
-       Turn ON "Enable Steam Input for Xbox controllers".
-   - In Steam Library -> right-click "Overcooked! 2" -> Properties -> Controller:
-       Set Override to "Enable Steam Input".
+2. Steam Input for Overcooked! 2 (Direct HID mode):
+   - Overcooked! 2 now reads all connected Fantech Revolver GP12 controllers
+     directly from macOS (bypassing Steam's buggy macOS virtual GamePad-1/2).
+   - Recommended: in Steam Library -> right-click "Overcooked! 2" ->
+     Properties -> Controller -> set Override to "Disable Steam Input"
+     (or leave at default; Overcooked! 2 ignores GamePad-1/2 either way).
 
 3. Connect your Fantech Revolver GP12 controller(s) in PC mode (LED 1+2):
    - All connected GP12 controllers (1, 2, 3, or 4) are woken automatically
      on login and whenever plugged in.
    - If a controller was already plugged in before install and does not
      respond, unplug and reconnect it once.
-   - Test buttons anytime in Steam -> Settings -> Controller -> Test Device Inputs,
-     or run: $BIN_PATH status
+   - Check live status anytime: $BIN_PATH status
 
 Daemon log: $LOG_PATH
 ========================================================================

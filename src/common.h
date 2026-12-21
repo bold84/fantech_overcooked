@@ -20,16 +20,15 @@ int print_usb_controllers_status(void);
 typedef enum {
     DLL_STATE_NOT_FOUND = 0,
     DLL_STATE_UNPATCHED,
-    DLL_STATE_PATCHED,
-    DLL_STATE_PATCHED_NO_NATIVE,
+    DLL_STATE_PATCHED_DIRECT,
+    DLL_STATE_PATCHED_STEAM,
+    DLL_STATE_PATCHED_STEAM_NO_NATIVE,
     DLL_STATE_ERROR
 } dll_state_t;
 
 bool find_overcooked_dll(char *out_path, size_t out_size);
 dll_state_t inspect_overcooked_dll(const char *dll_path, bool *has_backup);
-int run_patch_overcooked(const char *custom_dll, bool disable_native_profiles, bool restore);
-
-/* status.c */
+int run_patch_overcooked(const char *custom_dll, bool use_steam_input, bool disable_native_profiles, bool restore);
 int run_status(const char *custom_dll);
 
 #endif

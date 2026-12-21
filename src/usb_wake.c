@@ -399,19 +399,25 @@ int run_usb_wake_once(void) {
     return woken == found ? 0 : 1;
 }
 
-static bool get_xbox360_debug_counts(io_service_t usb_dev, int64_t *in_count, int64_t *in_time_ns) {
+static bool get_xbox360_debug_counts(uint32_t target_loc, int64_t *in_count, int64_t *in_time_ns) {
     *in_count = -1;
     *in_time_ns = -1;
-    io_iterator_t child_iter = IO_OBJECT_NULL;
-    if (IORegistryEntryCreateIterator(usb_dev, kIOServicePlane, kIORegistryIterateRecursively, &child_iter) != KERN_SUCCESS) {
+    CFMutableDictionaryRef dict = IOServiceMatching("AppleUserHIDDevice");
+    if (!dict) {
+        return false;
+    }
+    io_iterator_t iter = IO_OBJECT_NULL;
+    if (IOServiceGetMatchingServices(kIOMainPortDefault, dict, &iter) != KERN_SUCCESS) {
         return false;
     }
 
     bool found = false;
     io_registry_entry_t entry;
-    while ((entry = IOIteratorNext(child_iter)) != IO_OBJECT_NULL) {
+    while ((entry = IOIteratorNext(iter)) != IO_OBJECT_NULL) {
+        uint32_t loc = get_u32_prop(entry, CFSTR("locationID"));
         char cls[128] = {0};
-        if (copy_string_prop(entry, CFSTR("IOUserClass"), cls, sizeof(cls)) &&
+        if (loc == target_loc &&
+            copy_string_prop(entry, CFSTR("IOUserClass"), cls, sizeof(cls)) &&
             strcmp(cls, "Xbox360Gamepad") == 0) {
             CFTypeRef dbg = IORegistryEntryCreateCFProperty(entry, CFSTR("DebugState"), kCFAllocatorDefault, 0);
             if (dbg && CFGetTypeID(dbg) == CFDictionaryGetTypeID()) {
@@ -432,7 +438,7 @@ static bool get_xbox360_debug_counts(io_service_t usb_dev, int64_t *in_count, in
         }
         IOObjectRelease(entry);
     }
-    IOObjectRelease(child_iter);
+    IOObjectRelease(iter);
     return found;
 }
 
@@ -459,7 +465,7 @@ int print_usb_controllers_status(void) {
         count++;
         int64_t in_count = -1;
         int64_t in_time_ns = -1;
-        if (get_xbox360_debug_counts(service, &in_count, &in_time_ns)) {
+        if (get_xbox360_debug_counts(loc, &in_count, &in_time_ns)) {
             const char *state = in_count > 10 ? "AWAKE (streaming inputs)" : "SILENT (needs wake or replug)";
             printf("  #%d  SHANWAN 045e:028e @ 0x%08x  InputReportCount=%lld  last=%.2fs ago  [%s]\n",
                    count, loc, (long long)in_count,

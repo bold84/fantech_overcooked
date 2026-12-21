@@ -10,8 +10,10 @@ static void print_usage(const char *prog) {
         "Commands:\n"
         "  daemon            Run background IOKit watcher to wake all SHANWAN 045e:028e controllers\n"
         "  wake              Wake all currently connected SHANWAN 045e:028e controllers once\n"
-        "  patch-overcooked  Patch Overcooked! 2 Assembly-CSharp.dll for Steam Input (GamePad-1..4)\n"
-        "                      --disable-native-profiles  Disable built-in macOS native profiles\n"
+        "  patch-overcooked  Patch Overcooked! 2 Assembly-CSharp.dll for direct SHANWAN HID\n"
+        "                      (bypasses macOS Steam virtual GamePad-1/2 bugs; supports 1-4 pads)\n"
+        "                      --steam-input              Use Steam Input GamePad-1..4 instead\n"
+        "                      --disable-native-profiles  Disable native profiles (with --steam-input)\n"
         "                      --restore                  Restore Assembly-CSharp.dll from .bak\n"
         "                      --dll <path>               Custom path to Assembly-CSharp.dll\n"
         "  status            Show LaunchAgent, controllers, DLL patch, Input Monitoring & Steam status\n"
@@ -34,11 +36,14 @@ int main(int argc, char **argv) {
         return run_usb_wake_once();
     }
     if (strcmp(cmd, "patch-overcooked") == 0) {
+        bool use_steam_input = false;
         bool disable_native = false;
         bool restore = false;
         const char *custom_dll = NULL;
         for (int i = 2; i < argc; i++) {
-            if (strcmp(argv[i], "--disable-native-profiles") == 0) {
+            if (strcmp(argv[i], "--steam-input") == 0) {
+                use_steam_input = true;
+            } else if (strcmp(argv[i], "--disable-native-profiles") == 0) {
                 disable_native = true;
             } else if (strcmp(argv[i], "--restore") == 0) {
                 restore = true;
@@ -49,7 +54,7 @@ int main(int argc, char **argv) {
                 return 2;
             }
         }
-        return run_patch_overcooked(custom_dll, disable_native, restore);
+        return run_patch_overcooked(custom_dll, use_steam_input, disable_native, restore);
     }
     if (strcmp(cmd, "status") == 0) {
         const char *custom_dll = NULL;

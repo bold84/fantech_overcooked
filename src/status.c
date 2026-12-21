@@ -129,10 +129,10 @@ static void print_steam_input_status(void) {
         }
         fclose(fp);
         any = true;
-        const char *label = (val == 2) ? "ENABLED (2)" :
-                            (val == 0) ? "DISABLED (0 - switch to Enable Steam Input!)" :
-                            (val == 1) ? "USE DEFAULT (1 - set to Enable Steam Input)" :
-                                         "default/unset (set to Enable Steam Input in Steam)";
+        const char *label = (val == 2) ? "ENABLED (2 - OK, though Disable Steam Input is recommended in Direct HID mode)" :
+                            (val == 0) ? "DISABLED (0 - ideal for Direct HID mode)" :
+                            (val == 1) ? "USE DEFAULT (1 - ideal for Direct HID mode)" :
+                                         "default/unset (ideal for Direct HID mode)";
         printf("  Steam user %s Overcooked! 2 (728880): %s\n", ent->d_name, label);
     }
     closedir(d);
@@ -164,10 +164,11 @@ int run_status(const char *custom_dll) {
         bool has_bak = false;
         dll_state_t st = inspect_overcooked_dll(dll_path, &has_bak);
         const char *st_str =
-            (st == DLL_STATE_PATCHED)           ? "PATCHED (Microsoft GamePad-1..4)" :
-            (st == DLL_STATE_PATCHED_NO_NATIVE) ? "PATCHED (Microsoft GamePad-1..4, native profiles disabled)" :
-            (st == DLL_STATE_UNPATCHED)         ? "UNPATCHED" :
-            (st == DLL_STATE_NOT_FOUND)         ? "NOT FOUND" : "ERROR";
+            (st == DLL_STATE_PATCHED_DIRECT)          ? "PATCHED (Direct SHANWAN Controller + Y-axis fix)" :
+            (st == DLL_STATE_PATCHED_STEAM)           ? "PATCHED (Steam Input GamePad-1..4)" :
+            (st == DLL_STATE_PATCHED_STEAM_NO_NATIVE) ? "PATCHED (Steam Input GamePad-1..4, native profiles disabled)" :
+            (st == DLL_STATE_UNPATCHED)               ? "UNPATCHED" :
+            (st == DLL_STATE_NOT_FOUND)               ? "NOT FOUND" : "ERROR";
         printf("  Status: %s (backup: %s)\n", st_str, has_bak ? "present" : "missing");
         printf("  DLL:    %s\n", dll_path);
     }

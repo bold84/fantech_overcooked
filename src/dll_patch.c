@@ -243,6 +243,125 @@ static bool patch_one_string(uint8_t *data, size_t data_len, const char *old_str
     return true;
 }
 
+static bool patch_xbox360_yaxis_il(uint8_t *data, size_t data_len) {
+    /* Locate Xbox360MacProfile::.ctor fat method header (flags=0x3013, maxstack=6,
+     * codesz=882, localsig=0x11000271) immediately followed by ldarg.0; call base..ctor. */
+    static const uint8_t CTOR_HDR_SIG[] = {
+        0x13, 0x30, 0x06, 0x00, 0x72, 0x03, 0x00, 0x00, 0x71, 0x02, 0x00, 0x11,
+        0x02, 0x28, 0xb8, 0x0f, 0x00, 0x06
+    };
+    static const uint8_t SET_HANDLE_CALL[] = { 0x6f, 0x20, 0x0d, 0x00, 0x06 };
+    static const uint8_t SCALE_NEG1_IL[] = {
+        0x0a,                         /* stloc.0            */
+        0x06,                         /* ldloc.0            */
+        0x22, 0x00, 0x00, 0x80, 0xbf, /* ldc.r4 -1.0f       */
+        0x7d, 0x0e, 0x0a, 0x00, 0x04, /* stfld Scale        */
+        0x06                          /* ldloc.0            */
+    };
+    static const uint8_t Y_CALLS[4][6] = {
+        { 0x28, 0xc2, 0x0f, 0x00, 0x06, 0xa2 }, /* LeftStickUpMapping    */
+        { 0x28, 0xc3, 0x0f, 0x00, 0x06, 0xa2 }, /* LeftStickDownMapping  */
+        { 0x28, 0xc6, 0x0f, 0x00, 0x06, 0xa2 }, /* RightStickUpMapping   */
+        { 0x28, 0xc7, 0x0f, 0x00, 0x06, 0xa2 }, /* RightStickDownMapping */
+    };
+
+    const size_t il_sz = 882;
+    uint8_t *search = data;
+    size_t rem = data_len;
+    uint8_t *il = NULL;
+
+    while (rem >= sizeof(CTOR_HDR_SIG) + il_sz) {
+        uint8_t *hit = find_bytes(search, rem, CTOR_HDR_SIG, sizeof(CTOR_HDR_SIG));
+        if (!hit) break;
+        uint8_t *cand = hit + 12;
+        if ((size_t)(cand - data) + il_sz <= data_len &&
+            cand[il_sz - 1] == 0x2a &&
+            find_bytes(cand, il_sz, Y_CALLS[0], 6) &&
+            find_bytes(cand, il_sz, Y_CALLS[3], 6)) {
+            il = cand;
+            break;
+        }
+        size_t adv = (size_t)(hit - search) + 1;
+        search += adv;
+        rem -= adv;
+    }
+
+    if (!il) {
+        fprintf(stderr, "Error: could not locate Xbox360MacProfile::.ctor IL for Y-axis fix.\n");
+        return false;
+    }
+
+    uint8_t out[882];
+    size_t out_len = 0;
+    size_t i = 0;
+    int dropped_handles = 0;
+    int inverted_axes = 0;
+
+    while (i < il_sz) {
+        /* Drop first 5 redundant set_Handle calls (11 bytes each = 55 bytes freed;
+         * InputControlMapping::get_Handle falls back cleanly to Target.ToString()). */
+        if (dropped_handles < 5 && i + 11 <= il_sz &&
+            il[i] == 0x06 && il[i + 1] == 0x72 &&
+            memcmp(il + i + 6, SET_HANDLE_CALL, 5) == 0) {
+            dropped_handles++;
+            i += 11;
+            continue;
+        }
+
+        /* Inject Scale = -1.0f after each Y-axis stick mapping call, right before stelem.ref (0xa2). */
+        bool matched_y = false;
+        if (i + 6 <= il_sz && il[i] == 0x28 && il[i + 5] == 0xa2) {
+            for (int y = 0; y < 4; y++) {
+                if (memcmp(il + i, Y_CALLS[y], 6) == 0) {
+                    matched_y = true;
+                    break;
+                }
+            }
+        }
+        if (matched_y) {
+            if (out_len + 5 + sizeof(SCALE_NEG1_IL) + 1 > il_sz) {
+                fprintf(stderr, "Error: IL buffer overflow while patching Y-axis.\n");
+                return false;
+            }
+            memcpy(out + out_len, il + i, 5);
+            out_len += 5;
+            memcpy(out + out_len, SCALE_NEG1_IL, sizeof(SCALE_NEG1_IL));
+            out_len += sizeof(SCALE_NEG1_IL);
+            out[out_len++] = 0xa2; /* stelem.ref */
+            inverted_axes++;
+            i += 6;
+            continue;
+        }
+
+        /* Pad remaining bytes before final ret (0x2a) with nop (0x00). */
+        if (i == il_sz - 1 && il[i] == 0x2a) {
+            while (out_len < il_sz - 1) {
+                out[out_len++] = 0x00;
+            }
+            out[out_len++] = 0x2a;
+            i++;
+            continue;
+        }
+
+        if (out_len >= il_sz) {
+            fprintf(stderr, "Error: IL output exceeded %zu bytes.\n", il_sz);
+            return false;
+        }
+        out[out_len++] = il[i++];
+    }
+
+    if (dropped_handles != 5 || inverted_axes != 4 || out_len != il_sz || out[il_sz - 1] != 0x2a) {
+        fprintf(stderr, "Error: IL patch sanity check failed (handles=%d, axes=%d, len=%zu).\n",
+                dropped_handles, inverted_axes, out_len);
+        return false;
+    }
+
+    memcpy(il, out, il_sz);
+    printf("  patched Xbox360MacProfile::.ctor IL @ 0x%zx: inverted Left/Right Stick Y-axis (Scale = -1.0f)\n",
+           (size_t)(il - data));
+    return true;
+}
+
 dll_state_t inspect_overcooked_dll(const char *dll_path, bool *has_backup) {
     if (has_backup) {
         *has_backup = false;
@@ -263,6 +382,13 @@ dll_state_t inspect_overcooked_dll(const char *dll_path, bool *has_backup) {
         return DLL_STATE_ERROR;
     }
 
+    uint8_t shanwan_pat[256];
+    size_t shanwan_len = encode_dotnet_us("SHANWAN Controller", shanwan_pat, sizeof(shanwan_pat));
+    if (shanwan_len > 0 && find_bytes(data, len, shanwan_pat, shanwan_len)) {
+        free(data);
+        return DLL_STATE_PATCHED_DIRECT;
+    }
+
     int patched_xbox = 0;
     for (size_t i = 0; i < sizeof(XBOX_PATCHES) / sizeof(XBOX_PATCHES[0]); i++) {
         uint8_t pat[256];
@@ -279,12 +405,12 @@ dll_state_t inspect_overcooked_dll(const char *dll_path, bool *has_backup) {
     free(data);
 
     if (patched_xbox == 4) {
-        return native_disabled ? DLL_STATE_PATCHED_NO_NATIVE : DLL_STATE_PATCHED;
+        return native_disabled ? DLL_STATE_PATCHED_STEAM_NO_NATIVE : DLL_STATE_PATCHED_STEAM;
     }
     return DLL_STATE_UNPATCHED;
 }
 
-int run_patch_overcooked(const char *custom_dll, bool disable_native_profiles, bool restore) {
+int run_patch_overcooked(const char *custom_dll, bool use_steam_input, bool disable_native_profiles, bool restore) {
     char dll_path[PATH_MAX];
     if (custom_dll && custom_dll[0] != '\0') {
         snprintf(dll_path, sizeof(dll_path), "%s", custom_dll);
@@ -317,7 +443,9 @@ int run_patch_overcooked(const char *custom_dll, bool disable_native_profiles, b
 
     bool has_bak = false;
     dll_state_t state = inspect_overcooked_dll(dll_path, &has_bak);
-    bool already_patched = (state == DLL_STATE_PATCHED || state == DLL_STATE_PATCHED_NO_NATIVE);
+    bool already_patched = (state == DLL_STATE_PATCHED_DIRECT ||
+                            state == DLL_STATE_PATCHED_STEAM ||
+                            state == DLL_STATE_PATCHED_STEAM_NO_NATIVE);
 
     if (!(already_patched && has_bak)) {
         if (!copy_file_bytes(dll_path, bak_path)) {
@@ -337,28 +465,41 @@ int run_patch_overcooked(const char *custom_dll, bool disable_native_profiles, b
     }
 
     printf("Patching %s\n", dll_path);
-    size_t xbox_count = sizeof(XBOX_PATCHES) / sizeof(XBOX_PATCHES[0]);
-    size_t ok = 0;
-    for (size_t i = 0; i < xbox_count; i++) {
-        if (patch_one_string(data, len, XBOX_PATCHES[i].old_str, XBOX_PATCHES[i].new_str, true)) {
-            ok++;
+    if (!use_steam_input) {
+        /* Direct HID mode: match physical "SHANWAN Controller" (1-4 pads) via
+         * Apple's XboxGamepad.dext and invert stick Y-axis to match InControl. */
+        if (!patch_one_string(data, len, "Microsoft Wireless 360 Controller", "SHANWAN Controller", true)) {
+            fprintf(stderr, "Error: could not patch Xbox360MacProfile for SHANWAN Controller.\n");
+            free(data);
+            return 1;
         }
-    }
-    if (ok != xbox_count) {
-        fprintf(stderr, "Error: only patched %zu/%zu Xbox360MacProfile strings.\n", ok, xbox_count);
-        free(data);
-        return 1;
-    }
-
-    if (disable_native_profiles) {
-        size_t nat_count = sizeof(NATIVE_PATCHES) / sizeof(NATIVE_PATCHES[0]);
-        size_t nat_ok = 0;
-        for (size_t i = 0; i < nat_count; i++) {
-            if (patch_one_string(data, len, NATIVE_PATCHES[i].old_str, NATIVE_PATCHES[i].new_str, false)) {
-                nat_ok++;
+        if (!patch_xbox360_yaxis_il(data, len)) {
+            free(data);
+            return 1;
+        }
+    } else {
+        size_t xbox_count = sizeof(XBOX_PATCHES) / sizeof(XBOX_PATCHES[0]);
+        size_t ok = 0;
+        for (size_t i = 0; i < xbox_count; i++) {
+            if (patch_one_string(data, len, XBOX_PATCHES[i].old_str, XBOX_PATCHES[i].new_str, true)) {
+                ok++;
             }
         }
-        printf("  disabled %zu/%zu native macOS profiles (Steam Input only)\n", nat_ok, nat_count);
+        if (ok != xbox_count) {
+            fprintf(stderr, "Error: only patched %zu/%zu Xbox360MacProfile strings.\n", ok, xbox_count);
+            free(data);
+            return 1;
+        }
+        if (disable_native_profiles) {
+            size_t nat_count = sizeof(NATIVE_PATCHES) / sizeof(NATIVE_PATCHES[0]);
+            size_t nat_ok = 0;
+            for (size_t i = 0; i < nat_count; i++) {
+                if (patch_one_string(data, len, NATIVE_PATCHES[i].old_str, NATIVE_PATCHES[i].new_str, false)) {
+                    nat_ok++;
+                }
+            }
+            printf("  disabled %zu/%zu native macOS profiles (Steam Input only)\n", nat_ok, nat_count);
+        }
     }
 
     struct stat st;
@@ -373,6 +514,10 @@ int run_patch_overcooked(const char *custom_dll, bool disable_native_profiles, b
     }
     free(data);
 
-    printf("Patched Overcooked! 2 successfully (%zu bytes, 4 Steam Input slots ready).\n", len);
+    if (!use_steam_input) {
+        printf("Patched Overcooked! 2 for direct SHANWAN HID (%zu bytes; Steam Input no longer needed).\n", len);
+    } else {
+        printf("Patched Overcooked! 2 for Steam Input (%zu bytes, 4 virtual slots ready).\n", len);
+    }
     return 0;
 }
