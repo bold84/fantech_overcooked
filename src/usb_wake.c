@@ -399,9 +399,11 @@ int run_usb_wake_once(void) {
     return woken == found ? 0 : 1;
 }
 
-static bool get_xbox360_debug_counts(uint32_t target_loc, int64_t *in_count, int64_t *in_time_ns) {
+static bool get_xbox360_debug_counts(uint32_t target_loc, int64_t *in_count, int64_t *in_time_ns,
+                                     bool *driver_matched) {
     *in_count = -1;
     *in_time_ns = -1;
+    *driver_matched = false;
     CFMutableDictionaryRef dict = IOServiceMatching("AppleUserHIDDevice");
     if (!dict) {
         return false;
@@ -414,11 +416,15 @@ static bool get_xbox360_debug_counts(uint32_t target_loc, int64_t *in_count, int
     bool found = false;
     io_registry_entry_t entry;
     while ((entry = IOIteratorNext(iter)) != IO_OBJECT_NULL) {
-        uint32_t loc = get_u32_prop(entry, CFSTR("locationID"));
+        uint32_t loc = get_u32_prop(entry, CFSTR("LocationID"));
+        if (loc == 0) {
+            loc = get_u32_prop(entry, CFSTR("locationID"));
+        }
         char cls[128] = {0};
         if (loc == target_loc &&
             copy_string_prop(entry, CFSTR("IOUserClass"), cls, sizeof(cls)) &&
             strcmp(cls, "Xbox360Gamepad") == 0) {
+            *driver_matched = true;
             CFTypeRef dbg = IORegistryEntryCreateCFProperty(entry, CFSTR("DebugState"), kCFAllocatorDefault, 0);
             if (dbg && CFGetTypeID(dbg) == CFDictionaryGetTypeID()) {
                 CFDictionaryRef d = (CFDictionaryRef)dbg;
@@ -465,12 +471,16 @@ int print_usb_controllers_status(void) {
         count++;
         int64_t in_count = -1;
         int64_t in_time_ns = -1;
-        if (get_xbox360_debug_counts(loc, &in_count, &in_time_ns)) {
+        bool driver_matched = false;
+        if (get_xbox360_debug_counts(loc, &in_count, &in_time_ns, &driver_matched)) {
             const char *state = in_count > 10 ? "AWAKE (streaming inputs)" : "SILENT (needs wake or replug)";
             printf("  #%d  SHANWAN 045e:028e @ 0x%08x  InputReportCount=%lld  last=%.2fs ago  [%s]\n",
                    count, loc, (long long)in_count,
                    in_time_ns >= 0 ? (double)in_time_ns / 1e9 : -1.0,
                    state);
+        } else if (driver_matched) {
+            printf("  #%d  SHANWAN 045e:028e @ 0x%08x  [Xbox360Gamepad matched; live report counters unavailable on this macOS]\n",
+                   count, loc);
         } else {
             printf("  #%d  SHANWAN 045e:028e @ 0x%08x  [Xbox360Gamepad driver not matched]\n",
                    count, loc);

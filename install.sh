@@ -104,8 +104,30 @@ EOF
 
 plutil -lint "$PLIST_PATH" >/dev/null
 launchctl bootout "gui/$UID_NUM/$LABEL" 2>/dev/null || true
-launchctl bootstrap "gui/$UID_NUM" "$PLIST_PATH"
-sleep 1
+# bootout returns before the old job is fully torn down; an immediate
+# bootstrap can then fail with "Bootstrap failed: 5: Input/output error".
+BOOTSTRAPPED=0
+for _ in 1 2 3 4 5 6; do
+  if launchctl bootstrap "gui/$UID_NUM" "$PLIST_PATH" 2>/dev/null; then
+    BOOTSTRAPPED=1
+    break
+  fi
+  sleep 0.5
+done
+if [[ $BOOTSTRAPPED -eq 0 ]]; then
+  launchctl bootstrap "gui/$UID_NUM" "$PLIST_PATH"
+fi
+# launchd can leave a freshly bootstrapped RunAtLoad job pended
+# (`launchctl print` shows "pended nondemand spawn = speculative", runs = 0)
+# and never execute it. An explicit kickstart demand-starts the job.
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  launchctl print "gui/$UID_NUM/$LABEL" 2>/dev/null | grep -q 'state = running' && break
+  launchctl kickstart "gui/$UID_NUM/$LABEL" 2>/dev/null || true
+  sleep 0.2
+done
+if ! launchctl print "gui/$UID_NUM/$LABEL" 2>/dev/null | grep -q 'state = running'; then
+  echo "Warning: wake daemon did not start; run: launchctl kickstart gui/$UID_NUM/$LABEL" >&2
+fi
 
 # 4. Patch Overcooked! 2 Assembly-CSharp.dll (if installed)
 if [[ $SKIP_PATCH -eq 0 ]]; then

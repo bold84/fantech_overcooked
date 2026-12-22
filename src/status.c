@@ -26,7 +26,8 @@ static void print_launchagent_status(void) {
     while (fgets(line, sizeof(line), fp)) {
         char *p = strstr(line, "state = ");
         if (p && !state[0]) {
-            sscanf(p + 8, "%63s", state);
+            sscanf(p + 8, "%63[^\n]", state);
+            state[strcspn(state, "\r\n")] = '\0';
         }
         p = strstr(line, "pid = ");
         if (p && !pid[0]) {
@@ -40,6 +41,9 @@ static void print_launchagent_status(void) {
             printf("  %s: %s (PID %s)\n", LAUNCHAGENT_LABEL, state, pid);
         } else {
             printf("  %s: %s\n", LAUNCHAGENT_LABEL, state);
+            printf("    (wake daemon not running: controllers stay silent until it starts;\n"
+                   "     run: launchctl kickstart gui/%u/%s)\n",
+                   (unsigned)getuid(), LAUNCHAGENT_LABEL);
         }
     } else {
         printf("  %s: NOT LOADED\n", LAUNCHAGENT_LABEL);
